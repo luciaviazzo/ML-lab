@@ -1,4 +1,5 @@
 import hashlib
+from datetime import datetime, timezone
 from io import BytesIO
 
 import pandas as pd
@@ -40,7 +41,10 @@ async def create_dataset(file: UploadFile, target: str = Form(...)):
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "File could not be parsed as CSV")
 
     if target not in df.columns:
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Target column not found")
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"La columna objetivo '{target}' no existe en el archivo",
+        )
 
     dataset_id = hashlib.sha256(content).hexdigest()
 
@@ -48,7 +52,35 @@ async def create_dataset(file: UploadFile, target: str = Form(...)):
         return JSONResponse(status_code=status.HTTP_200_OK, content={"id": dataset_id})
 
     storage.save(dataset_id, content)
+    storage.save_metadata(
+        dataset_id,
+        {
+            "filename": file.filename,
+            "target": target,
+            "uploaded_at": datetime.now(timezone.utc).isoformat(),
+        },
+    )
     return JSONResponse(status_code=status.HTTP_201_CREATED, content={"id": dataset_id})
+
+
+@router.get("/datasets")
+def list_datasets():
+    datasets = []
+    for dataset_id in storage.list_ids():
+        metadata = storage.read_metadata(dataset_id)
+        content = storage.read(dataset_id)
+        df = pd.read_csv(BytesIO(content))
+        datasets.append(
+            {
+                "id": dataset_id,
+                "filename": metadata["filename"],
+                "target": metadata["target"],
+                "uploaded_at": metadata["uploaded_at"],
+                "n_rows": len(df),
+                "n_columns": len(df.columns),
+            }
+        )
+    return datasets
 
 
 @router.get("/datasets/{dataset_id}/eda")
